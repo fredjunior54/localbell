@@ -3,13 +3,13 @@
 </p>
 
 <h1 align="center">LocalBell</h1>
-<p align="center"><strong>Version 1.4.36</strong></p>
+<p align="center"><strong>Version 1.4.37</strong></p>
 
 <p align="center"><strong>Forward Android notifications to your Linux desktop.</strong></p>
 
 <p align="center">
   <a href="https://github.com/fredjunior54/localbell/actions/workflows/ci.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/fredjunior54/localbell/ci.yml?style=for-the-badge&label=CI" alt="CI">
+    <img src="https://img.shields.io/github/actions/workflow/status/fredjunior54/localbell/ci.yml?branch=main&amp;style=for-the-badge&amp;label=CI" alt="CI status for main">
   </a>
   <a href="https://github.com/fredjunior54/localbell/releases/latest">
     <img src="https://img.shields.io/badge/Download-GitHub_Releases-336699?style=for-the-badge&logo=github" alt="Download from GitHub Releases">

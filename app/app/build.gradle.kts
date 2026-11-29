@@ -23,8 +23,8 @@ android {
         applicationId = "io.github.fredjunior54.localbell"
         minSdk = 34
         targetSdk = 37
-        versionCode = 66
-        versionName = "1.4.36"
+        versionCode = 67
+        versionName = "1.4.37"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
