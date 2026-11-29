@@ -62,6 +62,13 @@ class ReverseSessionControlsTest {
                 compose.onNodeWithText("Numbers match").assertDoesNotExist()
                 awaitText("seconds remaining", substring = true)
                 awaitText("Ready to forward")
+                awaitText("Waiting for desktop")
+                awaitText("Ready to forward")
+                awaitText("Heartbeat checks: 1 · Last RTT:", substring = true)
+                compose
+                    .onNodeWithText("Last RTT:", substring = true)
+                    .performScrollTo()
+                    .assertIsDisplayed()
                 compose.onNodeWithText("Send Test Notification").performScrollTo().performClick()
                 awaitText("Last result: Accepted", substring = true)
                 compose.onNodeWithText("Test notification delivered.").assertDoesNotExist()

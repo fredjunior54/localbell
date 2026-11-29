@@ -38,15 +38,40 @@ enum DesktopMessage {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum PhoneMessage {
-    PairNonce { nonce: String },
+    PairNonce {
+        nonce: String,
+    },
     PairApproved,
     Paired,
     Authenticated,
     Rejected,
     Revoked,
-    Ping,
-    Notification { id: u64, payload: serde_json::Value },
-    Dismiss { id: u64, key: String },
+    Ping {
+        #[serde(default)]
+        last_check: serde_json::Value,
+    },
+    Notification {
+        id: u64,
+        payload: serde_json::Value,
+    },
+    Dismiss {
+        id: u64,
+        key: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub struct Heartbeat {
+    pub count: u64,
+    pub rtt_ms: u64,
+}
+
+impl Heartbeat {
+    fn parse(value: serde_json::Value) -> Option<Self> {
+        let sample: Self = serde_json::from_value(value).ok()?;
+        (sample.count > 0 && sample.count <= i64::MAX as u64 && sample.rtt_ms <= 60_000)
+            .then_some(sample)
+    }
 }
 
 pub enum Event {
@@ -154,7 +179,7 @@ where
     Deliver: FnMut(Event) -> Delivery,
     Delivery: Future<Output = bool>,
 {
-    forward_with_status(stream, credential, ready, || (), deliver).await
+    forward_with_status(stream, credential, ready, || (), |_| (), deliver).await
 }
 
 pub async fn forward_with_status<S, Deliver, Delivery>(
@@ -162,6 +187,7 @@ pub async fn forward_with_status<S, Deliver, Delivery>(
     credential: &Credential,
     ready: bool,
     authenticated: impl FnOnce(),
+    mut heartbeat: impl FnMut(Heartbeat),
     mut deliver: Deliver,
 ) -> Result<Disconnect>
 where
@@ -184,10 +210,17 @@ where
     send(stream, DesktopMessage::Readiness { ready }).await?;
     authenticated();
     let mut previous = 0;
+    let mut last_check_count = 0;
     while let Some(message) = receive(stream, Duration::MAX).await? {
         let (id, event) = match message {
-            PhoneMessage::Ping => {
+            PhoneMessage::Ping { last_check } => {
                 send(stream, DesktopMessage::Pong).await?;
+                if let Some(sample) =
+                    Heartbeat::parse(last_check).filter(|sample| sample.count > last_check_count)
+                {
+                    last_check_count = sample.count;
+                    heartbeat(sample);
+                }
                 continue;
             }
             PhoneMessage::Notification { id, payload } => (id, Event::Notification(payload)),
@@ -251,6 +284,50 @@ async fn receive<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn heartbeat_preserves_legacy_ping_and_pong() -> Result<()> {
+        #[derive(Debug, Deserialize, PartialEq, Eq)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum LegacyMessage {
+            Ping,
+        }
+        let bare = r#"{"type":"ping"}"#;
+        let extended = r#"{"type":"ping","last_check":{"count":1,"rtt_ms":18}}"#;
+        assert_eq!(
+            serde_json::from_str::<LegacyMessage>(extended)?,
+            LegacyMessage::Ping
+        );
+        assert_eq!(
+            serde_json::to_string(&DesktopMessage::Pong)?,
+            r#"{"type":"pong"}"#
+        );
+        for (frame, expected) in [
+            (bare, None),
+            (
+                extended,
+                Some(Heartbeat {
+                    count: 1,
+                    rtt_ms: 18,
+                }),
+            ),
+            (
+                r#"{"type":"ping","last_check":{"count":0,"rtt_ms":18}}"#,
+                None,
+            ),
+            (
+                r#"{"type":"ping","last_check":{"count":1,"rtt_ms":-1}}"#,
+                None,
+            ),
+        ] {
+            let PhoneMessage::Ping { last_check } = serde_json::from_str(frame)? else {
+                anyhow::bail!("Expected a ping");
+            };
+            assert_eq!(Heartbeat::parse(last_check), expected);
+        }
+        Ok(())
+    }
+
     use serde_json::json;
 
     async fn phone(stream: &mut tokio::io::DuplexStream, message: PhoneMessage) -> Result<()> {

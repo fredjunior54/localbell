@@ -493,6 +493,11 @@ fn connected_status(ui: &mut egui::Ui, session: crate::phone::Connected) {
                 .strong(),
         );
         ui.label("Forwarded this session");
+        let (checks, rtt) = session.heartbeat.map_or_else(
+            || (0, "—".to_owned()),
+            |sample| (sample.count, format!("{} ms", sample.rtt_ms)),
+        );
+        ui.label(format!("Heartbeat checks: {checks} · Last RTT: {rtt}"));
         ui.add_space(GAP);
         ui.horizontal_wrapped(|ui| {
             detail_icon(ui, NETWORK_ICON, TEXT);

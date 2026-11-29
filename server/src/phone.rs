@@ -36,6 +36,7 @@ enum Request {
 pub struct Connected {
     pub endpoint: SocketAddrV4,
     pub forwarded: u64,
+    pub heartbeat: Option<session_client::Heartbeat>,
 }
 
 struct ConnectionStatus<'a>(&'a Mutex<Status>);
@@ -311,6 +312,7 @@ async fn connect(
                     view.connected = Some(Connected {
                         endpoint,
                         forwarded: 0,
+                        heartbeat: None,
                     });
                 }
             }
@@ -322,6 +324,11 @@ async fn connect(
                     "Phone connected; desktop notifications unavailable"
                 },
             );
+        },
+        |sample| {
+            if let Some(session) = status.lock().unwrap().connected.as_mut() {
+                session.heartbeat = Some(sample);
+            }
         },
         |event| {
             let delivered = Arc::clone(&delivered);
@@ -401,6 +408,7 @@ mod tests {
             status.lock().unwrap().connected = Some(Connected {
                 endpoint,
                 forwarded: 0,
+                heartbeat: None,
             });
             for (event, accepted) in [
                 (&automatic, true),
@@ -458,6 +466,7 @@ mod tests {
         controller.status.lock().unwrap().connected = Some(Connected {
             endpoint: "192.168.0.2:19420".parse()?,
             forwarded: 1,
+            heartbeat: None,
         });
         controller.forget()?;
         assert!(controller.status.lock().unwrap().connected.is_none());

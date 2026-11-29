@@ -47,6 +47,61 @@ class SessionDeliveryTest {
         }
     }
 
+    @Test
+    fun `reports only the prior completed heartbeat and closes on a silent peer`() = runBlocking {
+        val address = InetAddress.getLoopbackAddress()
+        ServerSocket(0, 1, address).use { listener ->
+            Socket(address, listener.localPort).use { desktop ->
+                desktop.soTimeout = 3_000
+                listener.accept().use { phone ->
+                    val samples = Channel<SessionDelivery.Heartbeat>(2)
+                    val session =
+                        SessionDelivery(
+                            peer(phone),
+                            phone,
+                            50,
+                            500,
+                            { sample ->
+                                check(samples.trySend(sample).isSuccess)
+                            },
+                        ) { _, _ ->
+                            error("Heartbeat is not a delivery")
+                        }
+                    val worker =
+                        launch(Dispatchers.IO) {
+                            try {
+                                session.run()
+                            } catch (error: java.net.SocketException) {
+                                if (!phone.isClosed) throw error
+                            }
+                        }
+                    val remote = peer(desktop)
+                    try {
+                        assertFalse(remote.expect("ping").has("last_check"))
+                        remote.send("pong")
+                        val reported = remote.expect("ping").getJSONObject("last_check")
+                        assertEquals(1L, reported.getLong("count"))
+                        assertTrue(samples.tryReceive().isFailure)
+                        remote.send("pong")
+                        assertEquals(
+                            SessionDelivery.Heartbeat(1, reported.getLong("rtt_ms")),
+                            withTimeout(3_000) { samples.receive() },
+                        )
+                        assertEquals(
+                            2L,
+                            remote.expect("ping").getJSONObject("last_check").getLong("count"),
+                        )
+                        assertEquals(null, remote.read())
+                        withTimeout(3_000) { worker.join() }
+                        assertTrue(samples.tryReceive().isFailure)
+                    } finally {
+                        session.close()
+                    }
+                }
+            }
+        }
+    }
+
     private suspend fun verifyExchange(
         session: SessionDelivery,
         desktop: SessionPeer,

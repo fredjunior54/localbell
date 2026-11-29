@@ -36,4 +36,7 @@
     <string name="listener_outcome_accepted">Accepted</string>
     <string name="listener_outcome_failed">Not accepted</string>
     <string name="listener_outcome_status">Last result: %1$s at %2$s</string>
+    <string name="listener_heartbeat_status">Heartbeat checks: %1$d · Last RTT: %2$s</string>
+    <string name="listener_heartbeat_rtt">%1$d ms</string>
+    <string name="listener_heartbeat_no_rtt">—</string>
 </resources>

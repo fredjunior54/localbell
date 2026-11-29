@@ -43,6 +43,7 @@ internal class PhoneSessionRuntime(
         val address: String? = null,
         val forwarded: Long = 0,
         val accepted: Boolean? = null,
+        val heartbeat: SessionDelivery.Heartbeat? = null,
         val outcomeTime: Long? = null,
         val testAccepted: Boolean? = null,
     )
@@ -125,6 +126,7 @@ internal class PhoneSessionRuntime(
                         comparison = null,
                         approvalDeadline = null,
                         address = null,
+                        heartbeat = null,
                     )
                 }
                 server.accept().use { connection ->
@@ -252,7 +254,16 @@ internal class PhoneSessionRuntime(
         connection.soTimeout = 0
         connection.keepAlive = true
         val session =
-            SessionDelivery(peer, connection) { kind, accepted ->
+            SessionDelivery(
+                peer,
+                connection,
+                onHeartbeat = { sample ->
+                    synchronized(lock) {
+                        if (!connection.isClosed)
+                            mutableStatus.update { it.copy(heartbeat = sample) }
+                    }
+                },
+            ) { kind, accepted ->
                 synchronized(lock) {
                     if (!connection.isClosed)
                         mutableStatus.update {
@@ -278,6 +289,7 @@ internal class PhoneSessionRuntime(
                     paired = true,
                     address = connection.inetAddress.hostAddress,
                     forwarded = 0,
+                    heartbeat = null,
                     testAccepted = null,
                 )
             }

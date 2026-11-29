@@ -228,11 +228,26 @@ mod tests {
             }).await?;
             drop(socket);
             let saved = saved.ok_or_else(|| anyhow::anyhow!("Fixture did not save a credential"))?;
+            // Leave the authenticated connection open but withhold its first pong.
+            let mut silent = session_tls::connect(address, saved.leaf).await?;
+            use localbell::session_frame;
+            let auth = serde_json::json!({"v": 1, "type": "authenticate", "token": hex::encode(saved.token)});
+            session_frame::write(&mut silent, &serde_json::to_vec(&auth)?).await?;
+            let reply = session_frame::read(&mut silent).await?.ok_or_else(|| anyhow::anyhow!("Missing authentication reply"))?;
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&reply)?["type"], "authenticated");
+            session_frame::write(&mut silent, br#"{"v":1,"type":"readiness","ready":true}"#).await?;
+            let ping = session_frame::read(&mut silent).await?.ok_or_else(|| anyhow::anyhow!("Missing ping"))?;
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&ping)?, serde_json::json!({"v":1,"type":"ping"}));
+            let closed = tokio::time::timeout(Duration::from_secs(5), session_frame::read(&mut silent)).await?;
+            assert!(matches!(closed, Ok(None)) || closed.is_err_and(|err| err.kind() == std::io::ErrorKind::UnexpectedEof));
+            tokio::time::sleep(Duration::from_secs(2)).await;
+
             let mut socket = session_tls::connect(address, saved.leaf).await?;
             let (tx, rx) = tokio::sync::oneshot::channel();
             let mut tx = Some(tx);
             let mut delivered = HashMap::new();
-            let session = session_client::forward(&mut socket, &saved, true, |event| {
+            let mut latest = None;
+            let session = session_client::forward_with_status(&mut socket, &saved, true, || (), |sample| latest = Some(sample), |event| {
                 let response = tx.take();
                 let mut active = std::mem::take(&mut delivered);
                 async move {
@@ -251,6 +266,7 @@ mod tests {
                 }
             }
             anyhow::ensure!(accepted?, "The isolated daemon did not receive test artwork");
+            assert!(latest.is_some_and(|sample| sample.count >= 1));
             Ok::<(), anyhow::Error>(())
         }).await??;
         Ok(())

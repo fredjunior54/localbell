@@ -311,6 +311,19 @@ internal fun ListenerStatus(port: Int, status: PhoneSessionRuntime.Status) {
                 status.address?.let {
                     ListenerDetail(stringResource(R.string.listener_peer_status, it))
                 }
+                if (status.address != null) {
+                    val sample = status.heartbeat
+                    val rtt =
+                        sample?.let { stringResource(R.string.listener_heartbeat_rtt, it.rttMs) }
+                            ?: stringResource(R.string.listener_heartbeat_no_rtt)
+                    ListenerDetail(
+                        stringResource(
+                            R.string.listener_heartbeat_status,
+                            sample?.count ?: 0L,
+                            rtt,
+                        ),
+                    )
+                }
                 ListenerDetail(stringResource(R.string.listener_port_status, port))
                 status.outcomeTime?.let { stamp ->
                     val time =

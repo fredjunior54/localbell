@@ -26,7 +26,16 @@ Both displays show the comparison before the phone confirms the match. Linux wai
 | Persist new credential | `pair_finish` with a new `token`, after desktop confirmation | `paired` after writing the token digest |
 | Reconnect with the saved certificate pin | `authenticate` with `token` | `authenticated` or `rejected` |
 | Publish desktop readiness | `readiness` with boolean `ready` | — |
+| Check idle session | `pong` | `ping`, optionally with `last_check` |
 | Deliver or dismiss | `ack` with the same `id` and boolean `accepted` | `notification` with `id` and `payload`, or `dismiss` with `id` and `key` |
 | Revoke | — | `revoked`, then close |
 
 The binary fields in enrollment and authentication use 64 lowercase hex characters. Linux records the new leaf pin and token before sending `pair_finish`. Android records the token digest before returning `paired` and does not overwrite an existing enrollment. A rejected enrollment can return `rejected` at any step. Request IDs start at 1 and increase within a session, up to `2^63-1`. The desktop must not acknowledge a repeated or decreasing ID as accepted. Notification payloads contain `key`, `app_name`, `title`, `message`, `urgency` (0–2), `timeout_ms` (`-1`, `0`, or a positive number), and optional `icon_rgba` (standard base64 of 48×48×4 straight-alpha RGBA bytes). Android emits normal urgency (`1`) and desktop-default expiration (`-1`) for both forwarded and test notifications. Linux acknowledges only D-Bus acceptance, not banner display. Android does not replay notifications across sessions. Android unpair removes the token digest and closes the active session; the former token is rejected on reconnect. Do not log frame contents or pairing transcripts.
+
+## Idle session checks
+
+After authentication and readiness, Android sends `ping` after one second without a delivery or heartbeat exchange, and requires `pong` within three seconds. Only one exchange is in flight. Delivery retains its eight-second acknowledgment deadline. An idle session that goes silent normally closes within about four seconds while Android can run; a received EOF or reset closes it immediately. No probes run before authentication or while waiting for a desktop. Neither the desktop nor Android uses a second connection.
+
+The first ping has no metrics. A later ping can include `last_check: {"count": 1, "rtt_ms": 18}`, where `count` is the completed heartbeat count and `rtt_ms` is Android's monotonic round-trip measurement in whole milliseconds. The desktop displays the sample after sending `pong`; Android displays it after receiving that pong. Both show the last shared sample, not the exchange currently in flight. Samples reset on reconnect. Missing, invalid, or stale metrics do not invalidate a ping. Older desktops still answer the same pong, and newer desktops do not require older phones to probe.
+
+Fully idle authenticated sessions send up to about 60 small exchanges per minute. This may wake the CPU or radio; the protocol does not acquire a wake lock or guarantee deadlines during deep sleep.
