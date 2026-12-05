@@ -9,6 +9,7 @@ import android.util.Base64
 import io.github.fredjunior54.localbell.network.NotificationRequest
 import kotlin.math.roundToInt
 
+private const val GOTIFY_PACKAGE = "com.github.gotify"
 private const val SIDE = 48
 private const val MAX_REQUEST_BYTES = 32 * 1024 - 80
 
@@ -16,8 +17,17 @@ internal fun NotificationRequest.withArtwork(
     context: Context,
     notification: StatusBarNotification,
 ): NotificationRequest {
+    val largeArtwork =
+        if (notification.packageName == GOTIFY_PACKAGE) {
+            runCatching {
+                val source = context.createPackageContext(notification.packageName, 0)
+                notification.notification.getLargeIcon()?.loadDrawable(source)?.toRgba()
+            }
+                .getOrNull()
+        } else null
     val artwork =
-        appArtwork(context, notification.packageName)
+        largeArtwork
+            ?: appArtwork(context, notification.packageName)
             ?: runCatching {
                 val source = context.createPackageContext(notification.packageName, 0)
                 notification.notification.smallIcon?.loadDrawable(source)?.toRgba()
