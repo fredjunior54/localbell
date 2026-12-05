@@ -128,4 +128,5 @@ internal fun NotificationRequest.sessionPayload(): JSONObject =
         .put("message", message)
         .put("urgency", urgency)
         .put("timeout_ms", timeout_ms)
-        .put("icon_rgba", icon_rgba)
+        .put("icon_rgba", appIcon)
+        .put("large_icon", largeIcon)

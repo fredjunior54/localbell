@@ -27,54 +27,89 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NotificationArtworkTest {
     @Test
-    fun onlyGotifyPrefersLargeArtwork() {
-        assertArtwork("com.github.gotify", bitmapIcon(Color.RED), Color.RED)
-        assertArtwork("com.example.other", bitmapIcon(Color.RED), Color.BLUE)
+    fun separatesLauncherAndFreshContextualArtwork() {
+        val packageName = "com.example.chat"
+        val identity = 0xff213243.toInt()
+        val avatar = 0xff703020.toInt()
+        val otherAvatar = 0xff506070.toInt()
+        val first = artwork(packageName, bitmapIcon(avatar), launcher = identity)
+        val second = artwork(packageName, bitmapIcon(otherAvatar), launcher = Color.GREEN)
+        assertPixel(first.appIcon, identity)
+        assertEquals(first.appIcon, second.appIcon) // The launcher encoding is cached.
+        assertPixel(first.largeIcon, avatar)
+        assertPixel(second.largeIcon, otherAvatar)
+        val payload = first.sessionPayload()
+        assertEquals(first.appIcon, payload.getString("icon_rgba"))
+        assertEquals(first.largeIcon, payload.getString("large_icon"))
     }
 
     @Test
-    fun gotifyFallsBackWhenLargeArtworkIsUnavailable() {
-        assertArtwork("com.github.gotify", null, Color.BLUE)
-        val unavailable = Icon.createWithResource("com.github.gotify", 0x7fffffff)
-        assertArtwork("com.github.gotify", unavailable, Color.BLUE)
+    fun omitsMissingDuplicateAndUnloadableLargeIcons() {
+        val name = "com.example.mail"
+        val missing = artwork(name, null, launcher = Color.BLUE)
+        assertPixel(missing.appIcon, Color.BLUE)
+        assertTrue(!missing.sessionPayload().has("large_icon"))
+        assertNull(artwork(name, bitmapIcon(Color.BLUE)).largeIcon)
+        assertNull(artwork(name, Icon.createWithResource(name, 0x7fffffff)).largeIcon)
     }
 
     @Test
-    fun gotifyUsesSmallArtworkWhenLauncherArtworkIsUnavailable() {
-        assertArtwork("com.github.gotify", null, Color.GREEN, launcher = false)
+    fun smallIconFallbackIsNotCachedAndLargeIconRemainsIndependent() {
+        val name = "com.example.no_launcher"
+        val large = bitmapIcon(0x80ff0000.toInt(), height = 4)
+        val first = artwork(name, large, small = Color.GREEN)
+        assertPixel(first.appIcon, Color.GREEN)
+        assertPixel(first.largeIcon, 0x80ff0000.toInt())
+        assertPixel(first.largeIcon, Color.TRANSPARENT, x = 0)
+        assertPixel(artwork(name, null, small = Color.YELLOW).appIcon, Color.YELLOW)
     }
 
     @Test
-    fun gotifyLargeArtworkStillHonorsTheFrameLimit() {
-        assertNull(
-            artwork("com.github.gotify", bitmapIcon(Color.RED), message = "x".repeat(30_000)),
-        )
+    fun prefersAppArtworkOverContextualArtworkWhenBothDoNotFit() {
+        val name = "com.example.long_message"
+        val large = bitmapIcon(Color.RED)
+        val text = "é".repeat(4_500)
+        val result = artwork(name, large, launcher = Color.BLUE, message = text)
+        assertPixel(result.appIcon, Color.BLUE)
+        assertNull(result.largeIcon)
+        assertEquals(text, result.message)
+        val noArtwork = artwork(name, large, message = "x".repeat(30_000))
+        assertNull(noArtwork.appIcon)
+        assertNull(noArtwork.largeIcon)
     }
 
-    private fun assertArtwork(
-        packageName: String,
-        largeIcon: Icon?,
-        color: Int,
-        launcher: Boolean = true,
-    ) {
-        val pixels =
-            Base64.decode(checkNotNull(artwork(packageName, largeIcon, launcher)), Base64.NO_WRAP)
-        val center = (24 * 48 + 24) * 4
-        assertEquals((color shr 16).toByte(), pixels[center])
-        assertEquals((color shr 8).toByte(), pixels[center + 1])
-        assertEquals(color.toByte(), pixels[center + 2])
-        assertEquals(255.toByte(), pixels[center + 3])
+    @Test
+    fun testNotificationUsesOnlyLauncherArtwork() {
+        val context = RuntimeEnvironment.getApplication()
+        shadowOf(context.packageManager)
+            .setApplicationIcon(context.packageName, ColorDrawable(Color.BLUE))
+        val request =
+            NotificationRequest("test", "LocalBell", context.packageName, "Test", "Sample")
+        val decorated = request.withAppArtwork(context)
+        assertPixel(decorated.appIcon, Color.BLUE)
+        assertNull(decorated.largeIcon)
+    }
+
+    private fun assertPixel(encoded: String?, expected: Int, x: Int = 24) {
+        val pixels = Base64.decode(checkNotNull(encoded), Base64.NO_WRAP)
+        assertEquals(48 * 48 * 4, pixels.size)
+        val offset = (24 * 48 + x) * 4
+        assertEquals(Color.red(expected).toByte(), pixels[offset])
+        assertEquals(Color.green(expected).toByte(), pixels[offset + 1])
+        assertEquals(Color.blue(expected).toByte(), pixels[offset + 2])
+        assertEquals(Color.alpha(expected).toByte(), pixels[offset + 3])
     }
 
     private fun artwork(
         packageName: String,
         largeIcon: Icon?,
-        launcher: Boolean = true,
+        launcher: Int? = null,
+        small: Int = Color.GREEN,
         message: String = "Sample",
-    ): String? {
+    ): NotificationRequest {
         val app = RuntimeEnvironment.getApplication()
-        if (launcher) {
-            shadowOf(app.packageManager).setApplicationIcon(packageName, ColorDrawable(Color.BLUE))
+        if (launcher != null) {
+            shadowOf(app.packageManager).setApplicationIcon(packageName, ColorDrawable(launcher))
         }
         val context =
             object : ContextWrapper(app) {
@@ -85,7 +120,7 @@ class NotificationArtworkTest {
             }
         val notification =
             Notification.Builder(app, "test")
-                .setSmallIcon(bitmapIcon(Color.GREEN))
+                .setSmallIcon(bitmapIcon(small))
                 .setLargeIcon(largeIcon)
                 .build()
         @Suppress("DEPRECATION")
@@ -104,28 +139,10 @@ class NotificationArtworkTest {
             )
         return NotificationRequest("test", "Fixture", packageName, "Test", message)
             .withArtwork(context, posted)
-            .icon_rgba
     }
 
-    private fun bitmapIcon(color: Int): Icon =
+    private fun bitmapIcon(color: Int, height: Int = 2): Icon =
         Icon.createWithBitmap(
-            Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(color) },
+            Bitmap.createBitmap(2, height, Bitmap.Config.ARGB_8888).apply { eraseColor(color) },
         )
-
-    @Test
-    fun launcherArtworkUsesBoundedRgba() {
-        val context = RuntimeEnvironment.getApplication()
-        shadowOf(context.packageManager)
-            .setApplicationIcon(context.packageName, ColorDrawable(Color.BLUE))
-        val request =
-            NotificationRequest("test", "LocalBell", context.packageName, "Test", "Sample")
-        val artwork = checkNotNull(request.withAppArtwork(context).icon_rgba)
-        val pixels = Base64.decode(artwork, Base64.NO_WRAP)
-        assertEquals(48 * 48 * 4, pixels.size)
-        assertTrue(pixels.indices.any { it % 4 == 3 && pixels[it] != 0.toByte() })
-        assertNull(
-            request.copy(package_name = "invalid.package.name").withAppArtwork(context).icon_rgba,
-        )
-        assertNull(request.copy(message = "x".repeat(30_000)).withAppArtwork(context).icon_rgba)
-    }
 }

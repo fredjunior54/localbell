@@ -6,51 +6,60 @@ import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.service.notification.StatusBarNotification
 import android.util.Base64
+import android.util.LruCache
 import io.github.fredjunior54.localbell.network.NotificationRequest
 import kotlin.math.roundToInt
 
-private const val GOTIFY_PACKAGE = "com.github.gotify"
 private const val SIDE = 48
 private const val MAX_REQUEST_BYTES = 32 * 1024 - 80
+
+private val launcherIcons = LruCache<String, String>(64)
 
 internal fun NotificationRequest.withArtwork(
     context: Context,
     notification: StatusBarNotification,
 ): NotificationRequest {
-    val largeArtwork =
-        if (notification.packageName == GOTIFY_PACKAGE) {
-            runCatching {
-                val source = context.createPackageContext(notification.packageName, 0)
-                notification.notification.getLargeIcon()?.loadDrawable(source)?.toRgba()
-            }
-                .getOrNull()
-        } else null
-    val artwork =
-        largeArtwork
-            ?: appArtwork(context, notification.packageName)
+    val packageName = notification.packageName
+    val posted = notification.notification
+    val source by lazy {
+        runCatching { context.createPackageContext(packageName, 0) }.getOrNull()
+    }
+    val appIcon =
+        launcherArtwork(context, packageName)
             ?: runCatching {
-                val source = context.createPackageContext(notification.packageName, 0)
-                notification.notification.smallIcon?.loadDrawable(source)?.toRgba()
+                source?.let { posted.smallIcon?.loadDrawable(it)?.toRgba() }
             }
                 .getOrNull()
-    return withEncodedArtwork(artwork)
+    val largeIcon = runCatching {
+        posted.getLargeIcon()?.let { icon -> source?.let { icon.loadDrawable(it)?.toRgba() } }
+    }
+        .getOrNull()
+    return withEncodedArtwork(appIcon, largeIcon)
 }
 
 internal fun NotificationRequest.withAppArtwork(context: Context): NotificationRequest =
-    withEncodedArtwork(appArtwork(context, package_name))
+    withEncodedArtwork(launcherArtwork(context, package_name), null)
 
-private fun appArtwork(context: Context, packageName: String): String? = runCatching {
-    context.packageManager.getApplicationIcon(packageName).toRgba()
-}
-    .getOrNull()
+private fun launcherArtwork(context: Context, packageName: String): String? =
+    launcherIcons.get(packageName)
+        ?: runCatching {
+            context.packageManager.getApplicationIcon(packageName).toRgba()
+        }
+            .getOrNull()
+            ?.also { launcherIcons.put(packageName, it) }
 
-private fun NotificationRequest.withEncodedArtwork(artwork: String?): NotificationRequest {
-    if (artwork == null) return this
-    val decorated = copy(icon_rgba = artwork)
-    return if (decorated.sessionPayload().toString().encodeToByteArray().size <= MAX_REQUEST_BYTES)
-        decorated
-    else this
+private fun NotificationRequest.withEncodedArtwork(
+    appIcon: String?,
+    largeIcon: String?,
+): NotificationRequest {
+    val identity =
+        if (appIcon == null) this else copy(appIcon = appIcon).takeIf { it.fitsFrame() } ?: this
+    if (largeIcon == null || largeIcon == appIcon) return identity
+    return identity.copy(largeIcon = largeIcon).takeIf { it.fitsFrame() } ?: identity
 }
+
+private fun NotificationRequest.fitsFrame(): Boolean =
+    sessionPayload().toString().encodeToByteArray().size <= MAX_REQUEST_BYTES
 
 private fun Drawable.toRgba(): String {
     val size = maxOf(intrinsicWidth, intrinsicHeight, 1).toFloat()

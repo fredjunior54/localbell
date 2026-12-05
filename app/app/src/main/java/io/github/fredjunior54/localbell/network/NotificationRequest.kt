@@ -8,5 +8,6 @@ data class NotificationRequest(
     val message: String,
     val urgency: Int = 1,
     val timeout_ms: Int = -1,
-    val icon_rgba: String? = null,
+    val appIcon: String? = null,
+    val largeIcon: String? = null,
 )
